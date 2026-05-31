@@ -1,14 +1,14 @@
 const SEVERIDADE_STYLE = {
-  critica: { borda: '#ef4444', fundo: '#fef2f2', icone: '🔴' },
-  alta:    { borda: '#f97316', fundo: '#fff7ed', icone: '🟠' },
-  media:   { borda: '#eab308', fundo: '#fefce8', icone: '🟡' },
-  baixa:   { borda: '#6b7280', fundo: '#f9fafb', icone: '⚪' },
+  critica: { borda: '#8e5534', fundo: '#fdf4ee', icone: '🔴' },
+  alta:    { borda: '#dc2626', fundo: '#fef2f2', icone: '🟠' },
+  media:   { borda: '#ca8a04', fundo: '#fffbeb', icone: '🟡' },
+  baixa:   { borda: '#9ca3af', fundo: '#f9fafb', icone: '⚪' },
 }
 
 const TIPO_LABEL = {
-  ndvi:  'NDVI Declinante',
-  foco:  'Foco de Calor',
-  prazo: 'Prazo Vencendo',
+  ndvi:   'NDVI Declinante',
+  foco:   'Foco de Calor',
+  prazo:  'Prazo Vencendo',
   desmat: 'Desmatamento',
 }
 
@@ -17,49 +17,40 @@ export default function AlertCard({ alerta, onMarcarLido }) {
 
   return (
     <div
+      className="rounded-2xl mb-3 transition-all"
       style={{
         border: `2px solid ${style.borda}`,
         backgroundColor: style.fundo,
-        borderRadius: 8,
         padding: '12px 16px',
-        marginBottom: 8,
-        opacity: alerta.lido ? 0.6 : 1,
-        position: 'relative',
+        opacity: alerta.lido ? 0.5 : 1,
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
-        <span style={{ fontSize: 20 }}>{style.icone}</span>
-        <div style={{ flex: 1 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: 11, fontWeight: 600, color: style.borda, textTransform: 'uppercase' }}>
+      <div className="flex items-start gap-3">
+        <span style={{ fontSize: 18, flexShrink: 0 }}>{style.icone}</span>
+        <div className="flex-1 min-w-0">
+          <div className="flex items-start justify-between gap-2 flex-wrap">
+            <span className="text-[11px] font-bold uppercase tracking-wide" style={{ color: style.borda }}>
               {TIPO_LABEL[alerta.tipo] ?? alerta.tipo}
             </span>
-            <span style={{ fontSize: 11, color: '#9ca3af' }}>
+            <span className="text-[11px]" style={{ color: '#9ca3af' }}>
               {new Date(alerta.criado_em).toLocaleDateString('pt-BR')}
             </span>
           </div>
-          <div style={{ fontWeight: 600, marginTop: 2 }}>{alerta.titulo}</div>
+          <p className="font-semibold text-sm mt-0.5" style={{ color: '#414242' }}>{alerta.titulo}</p>
           {alerta.descricao && (
-            <div style={{ fontSize: 13, color: '#4b5563', marginTop: 4 }}>{alerta.descricao}</div>
+            <p className="text-xs mt-1 leading-relaxed" style={{ color: '#6b7280' }}>{alerta.descricao}</p>
+          )}
+          {!alerta.lido && onMarcarLido && (
+            <button
+              onClick={() => onMarcarLido(alerta.id)}
+              className="text-xs mt-2 underline"
+              style={{ color: '#8e5534' }}
+            >
+              Marcar como lido
+            </button>
           )}
         </div>
       </div>
-      {!alerta.lido && onMarcarLido && (
-        <button
-          onClick={() => onMarcarLido(alerta.id)}
-          style={{
-            marginTop: 8,
-            fontSize: 12,
-            color: '#6b7280',
-            background: 'none',
-            border: 'none',
-            cursor: 'pointer',
-            padding: 0,
-          }}
-        >
-          Marcar como lido
-        </button>
-      )}
     </div>
   )
 }

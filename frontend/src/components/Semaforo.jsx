@@ -1,33 +1,35 @@
 const CONFIG = {
-  verde:    { cor: '#22c55e', label: 'Regular',  descricao: 'NDVI > 0.6 — Vegetação em bom estado' },
-  amarelo:  { cor: '#eab308', label: 'Atenção',  descricao: 'NDVI 0.3–0.6 — Recuperação em andamento' },
-  vermelho: { cor: '#ef4444', label: 'Irregular', descricao: 'NDVI < 0.3 — Área degradada' },
+  verde:    { cor: '#16a34a', label: 'Regular',   glow: '#16a34a40' },
+  amarelo:  { cor: '#ca8a04', label: 'Atenção',   glow: '#ca8a0440' },
+  vermelho: { cor: '#dc2626', label: 'Irregular', glow: '#dc262640' },
 }
 
-export default function Semaforo({ status, tamanho = 'md', mostrarLabel = true }) {
+const TAMANHO = {
+  sm: { bola: 10, texto: 11 },
+  md: { bola: 28, texto: 13 },
+  lg: { bola: 40, texto: 15 },
+}
+
+export default function Semaforo({ status = 'vermelho', tamanho = 'md', mostrarLabel = true }) {
   const cfg = CONFIG[status] ?? CONFIG.vermelho
-  const size = tamanho === 'lg' ? 48 : tamanho === 'sm' ? 16 : 28
+  const tam = TAMANHO[tamanho] ?? TAMANHO.md
 
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
       <div
-        title={cfg.descricao}
         style={{
-          width: size,
-          height: size,
+          width: tam.bola,
+          height: tam.bola,
           borderRadius: '50%',
-          backgroundColor: cfg.cor,
-          boxShadow: `0 0 8px ${cfg.cor}88`,
+          background: cfg.cor,
+          boxShadow: `0 0 10px ${cfg.glow}`,
           flexShrink: 0,
         }}
       />
       {mostrarLabel && (
-        <div>
-          <div style={{ fontWeight: 600, color: cfg.cor }}>{cfg.label}</div>
-          {tamanho === 'lg' && (
-            <div style={{ fontSize: 12, color: '#6b7280' }}>{cfg.descricao}</div>
-          )}
-        </div>
+        <span style={{ fontSize: tam.texto, fontWeight: 700, color: cfg.cor }}>
+          {cfg.label}
+        </span>
       )}
     </div>
   )

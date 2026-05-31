@@ -3,12 +3,13 @@ import api from '../api/client'
 
 export function useImoveis() {
   const [imoveis, setImoveis] = useState([])
-  const [carregando, setCarregando] = useState(true)
+  const [loading, setLoading] = useState(true)
 
   useEffect(() => {
     api.get('/imoveis')
       .then(r => setImoveis(r.data))
-      .finally(() => setCarregando(false))
+      .catch(() => {})
+      .finally(() => setLoading(false))
   }, [])
 
   async function vincular(codigoCar) {
@@ -17,19 +18,20 @@ export function useImoveis() {
     return data
   }
 
-  return { imoveis, carregando, vincular }
+  return { imoveis, loading, vincular }
 }
 
 export function useImovelMapa(imovelId) {
-  const [camadas, setCamadas] = useState(null)
-  const [carregando, setCarregando] = useState(true)
+  const [data, setData] = useState(null)
+  const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    if (!imovelId) return
+    if (!imovelId) { setLoading(false); return }
     api.get(`/imoveis/${imovelId}/mapa`)
-      .then(r => setCamadas(r.data))
-      .finally(() => setCarregando(false))
+      .then(r => setData(r.data))
+      .catch(() => {})
+      .finally(() => setLoading(false))
   }, [imovelId])
 
-  return { camadas, carregando }
+  return { data, loading }
 }

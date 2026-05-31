@@ -1,122 +1,90 @@
 import { useState } from 'react'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import heroImg from './assets/hero.png'
-import './App.css'
+import { makeT } from './i18n'
+import { PROPERTIES } from './data'
+import HomePage from './pages/HomePage'
+import LoginPage from './pages/LoginPage'
+import Dashboard from './pages/Dashboard'
+import PropriedadePage from './pages/PropriedadePage'
 
-function App() {
-  const [count, setCount] = useState(0)
+export default function App() {
+  const [lang, setLang] = useState(() => localStorage.getItem("regen_lang") || "pt")
+  const [route, setRoute] = useState("home") // home | login | dash | property
+  const [auth, setAuth] = useState(() => !!localStorage.getItem("access_token"))
+  const [showAuth, setShowAuth] = useState(false)
+  const [activeProp, setActiveProp] = useState(null)
+  const [properties, setProperties] = useState(PROPERTIES)
+
+  const t = makeT(lang)
+
+  function handleSetLang(l) {
+    setLang(l)
+    localStorage.setItem("regen_lang", l)
+  }
+
+  function requestLogin() {
+    setShowAuth(true)
+  }
+
+  function goHome() {
+    if (auth) setRoute("dash")
+    else setRoute("home")
+  }
+
+  function openProperty(p) {
+    setActiveProp(p)
+    setRoute("property")
+    window.scrollTo(0, 0)
+  }
+
+  // Check auth on every render (in case localStorage changed)
+  const isAuth = auth || !!localStorage.getItem("access_token")
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.jsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
+    <div style={{ minHeight: "100vh" }}>
+      {route === "home" && !isAuth && (
+        <HomePage lang={lang} setLang={handleSetLang} t={t} onLogin={requestLogin}/>
+      )}
 
-      <div className="ticks"></div>
+      {(route === "home" && isAuth) && (
+        <Dashboard
+          t={t} lang={lang} setLang={handleSetLang}
+          properties={properties}
+          setProperties={setProperties}
+          onOpen={openProperty}
+        />
+      )}
 
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
+      {route === "dash" && (
+        <Dashboard
+          t={t} lang={lang} setLang={handleSetLang}
+          properties={properties}
+          setProperties={setProperties}
+          onOpen={openProperty}
+        />
+      )}
 
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
+      {route === "property" && activeProp && (
+        <PropriedadePage
+          t={t} lang={lang} setLang={handleSetLang}
+          propertyFromState={activeProp}
+          onBack={() => { setRoute("dash"); window.scrollTo(0, 0) }}
+        />
+      )}
+
+      {/* Auth modal overlay */}
+      {(showAuth || route === "login") && (
+        <div style={{ position: "fixed", inset: 0, zIndex: 900 }}>
+          <LoginPage t={t} onClose={() => {
+            setShowAuth(false)
+            if (route === "login") setRoute("home")
+          }} onSuccess={() => {
+            setAuth(true)
+            setShowAuth(false)
+            setRoute("dash")
+            window.scrollTo(0, 0)
+          }}/>
+        </div>
+      )}
+    </div>
   )
 }
-
-export default App

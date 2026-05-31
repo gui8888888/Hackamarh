@@ -1,217 +1,111 @@
+import { useEffect, useRef } from 'react'
 import 'leaflet/dist/leaflet.css'
-import { useEffect, useRef, useState } from 'react'
-import {
-  GeoJSON,
-  LayersControl,
-  MapContainer,
-  Marker,
-  Popup,
-  TileLayer,
-  WMSTileLayer,
-} from 'react-leaflet'
-import L from 'leaflet'
-import Semaforo from './Semaforo'
-import NdviChart from './NdviChart'
+import Icon from '../icons'
+import { Toggle } from './ui'
 
-// Corrige ícone padrão do Leaflet com Vite
-delete L.Icon.Default.prototype._getIconUrl
-L.Icon.Default.mergeOptions({
-  iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
-  iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
-  shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
-})
+const PRAD_FILL = { ok: "#5aa83a", warn: "#d99a2b", danger: "#c4452f" }
 
-const COR_SEMAFORO = {
-  verde:    '#22c55e',
-  amarelo:  '#eab308',
-  vermelho: '#ef4444',
-}
+export default function MapView({ property, geo, layers, setLayers, t }) {
+  const elRef = useRef(null)
+  const mapRef = useRef(null)
+  const lyrRef = useRef({})
 
-const icone_foco = new L.DivIcon({
-  html: '<div style="width:10px;height:10px;border-radius:50%;background:#ef4444;border:2px solid #fff;box-shadow:0 0 4px #ef4444"></div>',
-  iconSize: [10, 10],
-  className: '',
-})
+  useEffect(() => {
+    if (!window.L || !elRef.current || mapRef.current) return
+    const L = window.L
+    const map = L.map(elRef.current, { zoomControl: false, attributionControl: false, scrollWheelZoom: false })
+    mapRef.current = map
+    map.setView(property.center, property.zoom)
+    L.control.zoom({ position: "topright" }).addTo(map)
+    map.on("click", () => map.scrollWheelZoom.enable())
+    map.on("mouseout", () => map.scrollWheelZoom.disable())
 
-export default function MapView({
-  perimetro,
-  app,
-  reservaLegal,
-  areasPrad = [],
-  focosCalor = [],
-  centro = [-10.25, -48.25],
-  zoom = 10,
-}) {
-  const [areaSelecionada, setAreaSelecionada] = useState(null)
-  const [ndviDados, setNdviDados] = useState([])
+    const sat = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19 }).addTo(map)
+    const light = L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", { maxZoom: 20 })
+    lyrRef.current.sat = sat
+    lyrRef.current.light = light
 
-  async function carregarNdvi(areaId) {
-    try {
-      const resp = await fetch(`/api/v1/prad/${areaId}/ndvi`, {
-        headers: { Authorization: `Bearer ${localStorage.getItem('access_token')}` },
-      })
-      if (resp.ok) setNdviDados(await resp.json())
-    } catch {
-      setNdviDados([])
+    lyrRef.current.boundary = L.polygon(geo.boundary, { color: "#a3de36", weight: 3.5, opacity: 0.95, fill: false })
+      .addTo(map).bindTooltip(property.name, { className: "regen-tooltip", sticky: true })
+
+    lyrRef.current.rl = L.polygon(geo.rl, { color: "#2f6b3a", weight: 2, fillColor: "#3c8a4a", fillOpacity: 0.35, dashArray: "6 5" })
+      .bindTooltip(t ? t("prop.layer_rl") : "Reserva Legal", { className: "regen-tooltip" })
+
+    lyrRef.current.app = L.polygon(geo.app, { color: "#43a1b1", weight: 2, fillColor: "#43a1b1", fillOpacity: 0.40 })
+      .bindTooltip("APP — " + (t ? t("prop.layer_app") : "APP"), { className: "regen-tooltip" })
+
+    lyrRef.current.prad = L.layerGroup(geo.prad.map(a =>
+      L.polygon(a.ring, { color: PRAD_FILL[a.status], weight: 2.5, fillColor: PRAD_FILL[a.status], fillOpacity: 0.55 })
+        .bindTooltip(`${a.name}<br><b>${t ? t("prop.recovery") : "Recuperação"}: ${a.recovery}%</b> · ${a.area} ha`, { className: "regen-tooltip" })
+    ))
+
+    lyrRef.current.fire = L.layerGroup((geo.fire || []).map(f => {
+      const html = `<div class="fire-pin"><div class="fire-pulse"></div><div class="fire-dot">🔥</div></div>`
+      const icon = L.divIcon({ html, className: "fire-divicon", iconSize: [34, 34], iconAnchor: [17, 17] })
+      return L.marker(f.pos, { icon }).bindTooltip(`${f.label} · ${f.dist}`, { className: "regen-tooltip" })
+    }))
+
+    setTimeout(() => map.invalidateSize(), 200)
+    const onR = () => map.invalidateSize()
+    window.addEventListener("resize", onR)
+    return () => { window.removeEventListener("resize", onR); map.remove(); mapRef.current = null }
+  }, [property.id]) // eslint-disable-line
+
+  useEffect(() => {
+    const map = mapRef.current, L2 = lyrRef.current
+    if (!map) return
+    const set = (layer, on) => {
+      if (!layer) return
+      if (on) { if (!map.hasLayer(layer)) layer.addTo(map) }
+      else { if (map.hasLayer(layer)) map.removeLayer(layer) }
     }
-  }
+    if (layers.sat) { set(L2.light, false); set(L2.sat, true) } else { set(L2.sat, false); set(L2.light, true) }
+    set(L2.app, layers.app)
+    set(L2.rl, layers.rl)
+    set(L2.prad, layers.prad)
+    set(L2.fire, layers.fire)
+  }, [layers])
 
-  function onClickArea(area) {
-    setAreaSelecionada(area)
-    carregarNdvi(area.id)
-  }
+  const toggles = [
+    { key: "app",  icon: "droplet",   label: t ? t("prop.layer_app")  : "APP",            color: "#43a1b1" },
+    { key: "rl",   icon: "trees",     label: t ? t("prop.layer_rl")   : "Reserva Legal",  color: "#3c8a4a" },
+    { key: "prad", icon: "sprout",    label: t ? t("prop.layer_prad") : "PRAD",           color: "var(--terra)" },
+    { key: "fire", icon: "flame",     label: t ? t("prop.layer_fire") : "Focos de calor", color: "var(--danger)" },
+    { key: "sat",  icon: "satellite", label: t ? t("prop.layer_sat")  : "Satélite",       color: "var(--ink)" },
+  ]
 
   return (
-    <div style={{ position: 'relative', width: '100%', height: '100%' }}>
-      <MapContainer center={centro} zoom={zoom} style={{ width: '100%', height: '100%' }}>
-        <LayersControl position="topright">
+    <div style={{ position: "relative", width: "100%", height: "100%" }}>
+      <div ref={elRef} style={{ position: "absolute", inset: 0, borderRadius: "var(--radius)", overflow: "hidden" }}/>
 
-          {/* Camada base */}
-          <LayersControl.BaseLayer checked name="OpenStreetMap">
-            <TileLayer
-              url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-              attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-            />
-          </LayersControl.BaseLayer>
-
-          <LayersControl.BaseLayer name="Satélite (Esri)">
-            <TileLayer
-              url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
-              attribution="Esri"
-            />
-          </LayersControl.BaseLayer>
-
-          {/* WMS CAR */}
-          <LayersControl.Overlay name="CAR — Imóveis">
-            <WMSTileLayer
-              url="https://geoserver.car.gov.br/geoserver/sicar/wms"
-              layers="sicar:cars_publicos"
-              format="image/png"
-              transparent
-              opacity={0.6}
-            />
-          </LayersControl.Overlay>
-
-          {/* WMS DETER INPE */}
-          <LayersControl.Overlay name="DETER — Alertas INPE">
-            <WMSTileLayer
-              url="https://terrabrasilis.dpi.inpe.br/geoserver/deter-amz/ows"
-              layers="deter-amz:deter_amz"
-              format="image/png"
-              transparent
-              opacity={0.7}
-            />
-          </LayersControl.Overlay>
-
-          {/* WMS MapBiomas Alerta */}
-          <LayersControl.Overlay name="MapBiomas Alerta">
-            <WMSTileLayer
-              url="https://plataforma.alerta.mapbiomas.org/geoserver/alerta/wms"
-              layers="alerta:alertas"
-              format="image/png"
-              transparent
-              opacity={0.7}
-            />
-          </LayersControl.Overlay>
-
-        </LayersControl>
-
-        {/* Perímetro do imóvel */}
-        {perimetro && (
-          <GeoJSON
-            data={perimetro}
-            style={{ color: '#1d4ed8', weight: 2, fillOpacity: 0.05 }}
-          />
-        )}
-
-        {/* APP */}
-        {app && (
-          <GeoJSON
-            data={app}
-            style={{ color: '#059669', weight: 1.5, fillColor: '#059669', fillOpacity: 0.2 }}
-          />
-        )}
-
-        {/* Reserva Legal */}
-        {reservaLegal && (
-          <GeoJSON
-            data={reservaLegal}
-            style={{ color: '#7c3aed', weight: 1.5, fillColor: '#7c3aed', fillOpacity: 0.2 }}
-          />
-        )}
-
-        {/* Áreas PRAD coloridas por semáforo */}
-        {areasPrad.map((feature, i) => {
-          const props = feature.properties ?? {}
-          const cor = COR_SEMAFORO[props.status_semaforo] ?? '#ef4444'
-          return (
-            <GeoJSON
-              key={props.id ?? i}
-              data={feature}
-              style={{ color: cor, weight: 2, fillColor: cor, fillOpacity: 0.35 }}
-              onEachFeature={(_, layer) => {
-                layer.on('click', () => onClickArea(props))
-              }}
-            />
-          )
-        })}
-
-        {/* Focos de calor */}
-        {focosCalor.map((foco, i) => (
-          <Marker
-            key={i}
-            position={[foco.lat, foco.lon]}
-            icon={icone_foco}
-          >
-            <Popup>
-              <strong>Foco de Calor</strong><br />
-              {new Date(foco.data_hora).toLocaleString('pt-BR')}<br />
-              Satélite: {foco.satelite}
-            </Popup>
-          </Marker>
-        ))}
-      </MapContainer>
-
-      {/* Painel lateral ao clicar em área PRAD */}
-      {areaSelecionada && (
-        <div style={{
-          position: 'absolute',
-          top: 10,
-          right: 10,
-          width: 320,
-          background: '#fff',
-          borderRadius: 10,
-          boxShadow: '0 4px 20px rgba(0,0,0,0.15)',
-          padding: 16,
-          zIndex: 1000,
-          maxHeight: 'calc(100% - 20px)',
-          overflowY: 'auto',
-        }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-            <strong style={{ fontSize: 15 }}>{areaSelecionada.nome}</strong>
-            <button
-              onClick={() => setAreaSelecionada(null)}
-              style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 18, color: '#6b7280' }}
-            >×</button>
-          </div>
-
-          <Semaforo status={areaSelecionada.status_semaforo} tamanho="lg" />
-
-          <div style={{ marginTop: 12, fontSize: 13, color: '#4b5563' }}>
-            <div>Tipo: <strong>{areaSelecionada.tipo_area?.toUpperCase()}</strong></div>
-            {areaSelecionada.ndvi_atual && (
-              <div>NDVI atual: <strong>{Number(areaSelecionada.ndvi_atual).toFixed(4)}</strong></div>
-            )}
-          </div>
-
-          <div style={{ marginTop: 16 }}>
-            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8, color: '#374151' }}>
-              Histórico NDVI
-            </div>
-            <NdviChart dados={ndviDados} altura={160} />
-          </div>
+      {/* Layer panel */}
+      <div style={{ position: "absolute", top: 14, left: 14, zIndex: 500, background: "rgba(255,255,255,.96)", backdropFilter: "blur(6px)", borderRadius: 13, border: "1px solid var(--line)", boxShadow: "var(--shadow)", padding: 10, width: 196 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 7, padding: "2px 4px 9px", color: "var(--ink)", fontWeight: 700, fontSize: 13, borderBottom: "1px solid var(--line)", marginBottom: 7 }}>
+          <Icon name="layers" size={16} stroke="var(--terra)"/> {t ? t("prop.layers") : "Camadas"}
         </div>
-      )}
+        <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+          {toggles.map(tg => (
+            <button key={tg.key} onClick={() => setLayers(s => ({ ...s, [tg.key]: !s[tg.key] }))}
+              style={{ display: "flex", alignItems: "center", gap: 9, padding: "7px 7px", borderRadius: 8, fontSize: 13, fontWeight: 500, color: "var(--ink)", background: "transparent", transition: "background .15s" }}
+              onMouseEnter={e => e.currentTarget.style.background = "rgba(65,66,66,.05)"}
+              onMouseLeave={e => e.currentTarget.style.background = "transparent"}>
+              <Icon name={tg.icon} size={16} stroke={tg.color}/>
+              <span style={{ flex: 1, textAlign: "left" }}>{tg.label}</span>
+              <Toggle on={layers[tg.key]} color={tg.color}/>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Legend */}
+      <div style={{ position: "absolute", bottom: 14, left: 14, zIndex: 500, background: "rgba(255,255,255,.96)", backdropFilter: "blur(6px)", borderRadius: 12, border: "1px solid var(--line)", boxShadow: "var(--shadow)", padding: "9px 13px", display: "flex", alignItems: "center", gap: 14 }}>
+        <span style={{ fontSize: 11, fontWeight: 700, color: "var(--ink)", textTransform: "uppercase", letterSpacing: ".04em" }}>{t ? t("prop.recovery") : "Recuperação"}</span>
+        {[["Alta", "#5aa83a"], ["Média", "#d99a2b"], ["Baixa", "#c4452f"]].map(([label, color]) => (
+          <span key={label} style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11.5, fontWeight: 500, color: "var(--ink-soft)" }}>
+            <span style={{ width: 11, height: 11, borderRadius: 3, background: color, opacity: 0.7, border: `1.5px solid ${color}` }}/> {label}
+          </span>
+        ))}
+      </div>
     </div>
   )
 }
