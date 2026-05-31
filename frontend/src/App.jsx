@@ -26,8 +26,14 @@ export default function App() {
   }
 
   function goHome() {
-    if (auth) setRoute("dash")
+    if (isAuth) setRoute("dash")
     else setRoute("home")
+  }
+
+  function handleLogout() {
+    setAuth(false)
+    setRoute("home")
+    window.scrollTo(0, 0)
   }
 
   function openProperty(p) {
@@ -42,7 +48,7 @@ export default function App() {
   return (
     <div style={{ minHeight: "100vh" }}>
       {route === "home" && !isAuth && (
-        <HomePage lang={lang} setLang={handleSetLang} t={t} onLogin={requestLogin}/>
+        <HomePage lang={lang} setLang={handleSetLang} t={t} onLogin={requestLogin} onGoHome={goHome} onLogout={handleLogout}/>
       )}
 
       {(route === "home" && isAuth) && (
@@ -51,6 +57,7 @@ export default function App() {
           properties={properties}
           setProperties={setProperties}
           onOpen={openProperty}
+          onGoHome={goHome} onLogout={handleLogout}
         />
       )}
 
@@ -60,6 +67,7 @@ export default function App() {
           properties={properties}
           setProperties={setProperties}
           onOpen={openProperty}
+          onGoHome={goHome} onLogout={handleLogout}
         />
       )}
 
@@ -68,6 +76,7 @@ export default function App() {
           t={t} lang={lang} setLang={handleSetLang}
           propertyFromState={activeProp}
           onBack={() => { setRoute("dash"); window.scrollTo(0, 0) }}
+          onGoHome={goHome} onLogout={handleLogout}
         />
       )}
 

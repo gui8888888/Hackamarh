@@ -23,8 +23,9 @@ api.interceptors.response.use(
           error.config.headers.Authorization = `Bearer ${data.access_token}`
           return api(error.config)
         } catch {
-          localStorage.clear()
-          window.location.href = '/login'
+          localStorage.removeItem('access_token')
+          localStorage.removeItem('refresh_token')
+          localStorage.removeItem('usuario')
         }
       }
     }

@@ -131,7 +131,7 @@ function LinkPropertyModal({ t, onClose, onConfirm }) {
   )
 }
 
-export default function Dashboard({ t, lang, setLang, onOpen, properties, setProperties }) {
+export default function Dashboard({ t, lang, setLang, onOpen, properties, setProperties, onGoHome, onLogout }) {
   const [filter, setFilter] = useState("all")
   const [showLink, setShowLink] = useState(false)
   const props = properties || PROPERTIES
@@ -149,7 +149,7 @@ export default function Dashboard({ t, lang, setLang, onOpen, properties, setPro
 
   return (
     <div style={{ minHeight: "100vh", background: "var(--bg)" }}>
-      <Navbar mode="logged" lang={lang} setLang={setLang} t={t}/>
+      <Navbar mode="logged" lang={lang} setLang={setLang} t={t} onGoHome={onGoHome} onLogout={onLogout}/>
 
       <div style={{ maxWidth: "var(--maxw)", margin: "0 auto", padding: "clamp(24px,4vw,40px) clamp(16px,4vw,32px) 64px" }}>
         {/* Header */}

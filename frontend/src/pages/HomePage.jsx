@@ -55,7 +55,7 @@ function PlotPreview() {
   )
 }
 
-export default function HomePage({ lang, setLang, t, onLogin }) {
+export default function HomePage({ lang, setLang, t, onLogin, onGoHome, onLogout }) {
   function scrollToComo() {
     const el = document.getElementById("como")
     if (!el) return
@@ -74,7 +74,7 @@ export default function HomePage({ lang, setLang, t, onLogin }) {
 
   return (
     <div style={{ background: "var(--bg)" }}>
-      <Navbar mode="public" lang={lang} setLang={setLang} t={t} onLogin={onLogin} />
+      <Navbar mode="public" lang={lang} setLang={setLang} t={t} onLogin={onLogin} onGoHome={onGoHome} onLogout={onLogout}/>
 
       {/* HERO */}
       <section style={{ position: "relative", overflow: "hidden" }}>

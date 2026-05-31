@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 import Icon from '../icons'
 import { Btn, Logo } from './ui'
 import { useAuth } from '../hooks/useAuth'
@@ -114,9 +113,8 @@ function NotificationBell({ t, lang }) {
   )
 }
 
-export default function Navbar({ mode = "public", lang, setLang, t, onLogin }) {
+export default function Navbar({ mode = "public", lang, setLang, t, onLogin, onGoHome, onLogout }) {
   const { autenticado, logout, usuario } = useAuth()
-  const navigate = useNavigate()
   const [menuOpen, setMenuOpen] = useState(false)
   const loggedIn = autenticado || mode === "logged"
   const u = usuario || { name: "Guilherme", fullName: "Guilherme Andrade", initials: "GA" }
@@ -125,7 +123,7 @@ export default function Navbar({ mode = "public", lang, setLang, t, onLogin }) {
   return (
     <header style={{ position: "sticky", top: 0, zIndex: 200, height: "var(--nav-h)", background: "var(--teal)", borderBottom: "1px solid rgba(255,255,255,.12)", boxShadow: "0 2px 12px rgba(43,103,114,.18)" }}>
       <div style={{ maxWidth: "var(--maxw)", margin: "0 auto", height: "100%", padding: "0 clamp(16px,4vw,32px)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
-        <button onClick={() => navigate(loggedIn ? "/dashboard" : "/")} className="focusable" style={{ display: "flex", alignItems: "center" }} aria-label="Regenera — início">
+        <button onClick={() => onGoHome?.()} className="focusable" style={{ display: "flex", alignItems: "center" }} aria-label="Regenera — início">
           <Logo variant="navbar" height={30} />
         </button>
 
@@ -154,7 +152,7 @@ export default function Navbar({ mode = "public", lang, setLang, t, onLogin }) {
                     <div style={{ padding: "8px 12px 12px", borderBottom: "1px solid var(--line)", marginBottom: 6 }}>
                       <div style={{ fontWeight: 700, fontSize: 14.5 }}>{u.nome || "Guilherme Andrade"}</div>
                     </div>
-                    <MenuItem icon="logout" label="Sair" danger onClick={() => { setMenuOpen(false); logout(); navigate("/") }} />
+                    <MenuItem icon="logout" label="Sair" danger onClick={() => { setMenuOpen(false); logout(); onLogout?.() }} />
                   </div>
                 </>
               )}
