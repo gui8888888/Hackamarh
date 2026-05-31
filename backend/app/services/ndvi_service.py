@@ -1,197 +1,151 @@
 """
-Serviço de cálculo NDVI via Microsoft Planetary Computer (Sentinel-2, 10m).
-Sem conta, sem chave de API — acesso público via STAC.
+Tarefas Assíncronas (Workers) de Monitoramento e Conformidade.
+
+Este módulo encapsula as rotinas pesadas (Heavy-lifting) da aplicação.
+Executa o processamento de imagens de satélite sob demanda e roda verificações
+agendadas (Cron Jobs) para garantir que o produtor rural seja avisado proativamente 
+sobre o vencimento de prazos e degradações na sua propriedade.
 """
-from datetime import date
-from dateutil.relativedelta import relativedelta
+import asyncio
+import uuid
+from datetime import date, timedelta
 
-import httpx
-import numpy as np
-from shapely.geometry import mapping, shape
-from sqlalchemy.orm import Session
-
+from app.core.celery_app import celery_app
+from app.core.database import SessionLocal
+from app.models.alerta import Alerta
 from app.models.area_prad import AreaPrad
+from app.models.imovel import Imovel
 from app.models.ndvi import NdviHistorico
-
-STAC_URL = "https://planetarycomputer.microsoft.com/api/stac/v1"
-COLLECTION = "sentinel-2-l2a"
-
-
-def calcular_semaforo(ndvi: float) -> str:
-    if ndvi >= 0.6:
-        return "verde"
-    if ndvi >= 0.3:
-        return "amarelo"
-    return "vermelho"
+from app.services.ndvi_service import calcular_e_salvar_ndvi
+from app.utils.geo import wkb_to_geojson
 
 
-async def buscar_ndvi_mensal(geojson_geom: dict, meses: int = 12) -> list[dict]:
+# Decisão de Resiliência: O `max_retries=3` e `countdown=60` protegem a aplicação 
+# contra instabilidades da API do Planetary Computer (Microsoft) ou Throttling (Limite de Taxa).
+# Se a API externa falhar, a task volta para a fila e tenta novamente após 1 minuto.
+@celery_app.task(name="app.tasks.ndvi_calc.calcular_ndvi", bind=True, max_retries=3)
+def calcular_ndvi(self, area_prad_id: str):
     """
-    Busca NDVI médio mensal da área via Planetary Computer.
-    Retorna lista de registros prontos para inserir no banco.
+    Orquestrador de cálculo de biomassa (NDVI).
+    É disparado imediatamente após o usuário desenhar um novo PRAD no frontend.
     """
-    hoje = date.today()
-    registros = []
-
-    async with httpx.AsyncClient(timeout=60) as client:
-        for i in range(meses, 0, -1):
-            mes_inicio = (hoje - relativedelta(months=i)).replace(day=1)
-            mes_fim = (mes_inicio + relativedelta(months=1)).replace(day=1)
-
-            resultado = await _ndvi_do_mes(client, geojson_geom, mes_inicio, mes_fim)
-            if resultado:
-                registros.append({
-                    "data_referencia": mes_inicio,
-                    **resultado,
-                    "fonte": "sentinel2_planetary_computer",
-                })
-
-    return registros
-
-
-async def _ndvi_do_mes(
-    client: httpx.AsyncClient,
-    geojson_geom: dict,
-    data_inicio: date,
-    data_fim: date,
-) -> dict | None:
-    """Busca a cena Sentinel-2 com menor cobertura de nuvem no mês e calcula NDVI."""
-    geom = shape(geojson_geom)
-    bbox = list(geom.bounds)  # [minx, miny, maxx, maxy]
-
-    # Busca cenas no STAC
-    payload = {
-        "collections": [COLLECTION],
-        "bbox": bbox,
-        "datetime": f"{data_inicio.isoformat()}/{data_fim.isoformat()}",
-        "query": {"eo:cloud_cover": {"lt": 30}},
-        "sortby": [{"field": "eo:cloud_cover", "direction": "asc"}],
-        "limit": 1,
-    }
-    resp = await client.post(f"{STAC_URL}/search", json=payload)
-    if resp.status_code != 200:
-        return None
-
-    features = resp.json().get("features", [])
-    if not features:
-        return None
-
-    item = features[0]
-    cloud_cover = item["properties"].get("eo:cloud_cover", 0)
-
-    # Assina os assets para download (Planetary Computer exige token de acesso)
-    signed = await _assinar_item(client, item)
-    if not signed:
-        return None
-
-    # Baixa bandas B04 (Red) e B08 (NIR) recortadas pelo bbox
-    b04_url = signed["assets"]["B04"]["href"]
-    b08_url = signed["assets"]["B08"]["href"]
-
-    ndvi_stats = await _calcular_ndvi_bbox(client, b04_url, b08_url, bbox)
-    if not ndvi_stats:
-        return None
-
-    return {
-        "ndvi_medio": round(ndvi_stats["mean"], 4),
-        "ndvi_min": round(ndvi_stats["min"], 4),
-        "ndvi_max": round(ndvi_stats["max"], 4),
-        "cobertura_nuvem": round(cloud_cover, 1),
-    }
-
-
-async def _assinar_item(client: httpx.AsyncClient, item: dict) -> dict | None:
-    """Assina os links do item via Planetary Computer token API."""
+    db = SessionLocal()
     try:
-        resp = await client.post(
-            "https://planetarycomputer.microsoft.com/api/sas/v1/sign",
-            json=item,
-        )
-        return resp.json() if resp.status_code == 200 else None
-    except Exception:
-        return None
+        area = db.get(AreaPrad, uuid.UUID(area_prad_id))
+        if not area:
+            return
+
+        geojson = wkb_to_geojson(area.geom)
+        if not geojson:
+            return
+
+        # HACK: Ponte Síncrono/Assíncrono (Sync-to-Async Bridge).
+        # O Celery (nativamente) opera de forma síncrona e bloqueante, enquanto nosso 
+        # serviço de NDVI utiliza `httpx.AsyncClient` para otimizar conexões web.
+        # O `asyncio.run()` é utilizado aqui para criar um Event Loop isolado e permitir
+        # a execução da corrotina. Pós-MVP, avaliar o uso de um broker nativamente async 
+        # (como o Aio-Pika + FastStream) para evitar o bloqueio da thread do worker.
+        asyncio.run(calcular_e_salvar_ndvi(db, area, geojson))
+        
+        # Valida se os dados recém-processados indicam degradação.
+        _verificar_alerta_ndvi(db, area)
+
+    except Exception as exc:
+        # Se ocorrer falha de I/O ou rede, relança a exceção delegando o retry ao Celery.
+        raise self.retry(exc=exc, countdown=60)
+    finally:
+        db.close()
 
 
-async def _calcular_ndvi_bbox(
-    client: httpx.AsyncClient,
-    b04_url: str,
-    b08_url: str,
-    bbox: list,
-) -> dict | None:
+@celery_app.task(name="app.tasks.ndvi_calc.verificar_prazos")
+def verificar_prazos():
     """
-    Baixa as bandas via COG (Cloud Optimized GeoTIFF) com range request
-    e calcula NDVI médio/min/max dentro do bbox.
+    Monitor Proativo de Compliance (Executado via Celery Beat).
+    Varre o banco de dados diariamente buscando projetos de recuperação (PRADs) 
+    cujos prazos legais acordados com o órgão ambiental estejam prestes a estourar.
     """
+    db = SessionLocal()
     try:
-        import io
-        import rasterio
-        from rasterio.windows import from_bounds
-        from rasterio.enums import Resampling
+        # Janela de alerta: 30 dias. Suficiente para o produtor tomar providências 
+        # (ex: justificar o atraso ou pedir prorrogação no órgão ambiental).
+        limite = date.today() + timedelta(days=30)
+        areas = db.query(AreaPrad).filter(
+            AreaPrad.data_meta_final != None,
+            AreaPrad.data_meta_final <= limite,
+            AreaPrad.data_meta_final >= date.today(),
+        ).all()
 
-        params = f"?overview_level=2"  # baixa resolução reduzida para velocidade
+        # TODO: Anti-Pattern N+1 Queries na Inserção de Alertas.
+        # A validação se o alerta "já_existe" está dentro do loop. Se 1000 áreas
+        # vencerem no mesmo dia, o sistema fará 1000 queries individuais.
+        # A otimização futura deve buscar todos os alertas não lidos de uma vez, 
+        # indexar em um dicionário de Python (Hash Map) e fazer o filtro in-memory.
+        for area in areas:
+            ja_existe = db.query(Alerta).filter(
+                Alerta.area_prad_id == area.id,
+                Alerta.tipo == "prazo",
+                Alerta.lido == False,
+            ).first()
+            if ja_existe:
+                continue
 
-        async def ler_banda(url: str) -> np.ndarray:
-            r = await client.get(url)
-            with rasterio.open(io.BytesIO(r.content)) as src:
-                window = from_bounds(*bbox, transform=src.transform)
-                data = src.read(1, window=window, resampling=Resampling.bilinear)
-                return data.astype(float)
-
-        red = await ler_banda(b04_url)
-        nir = await ler_banda(b08_url)
-
-        with np.errstate(divide="ignore", invalid="ignore"):
-            ndvi = np.where(
-                (nir + red) == 0,
-                np.nan,
-                (nir - red) / (nir + red),
-            )
-
-        validos = ndvi[~np.isnan(ndvi)]
-        if len(validos) == 0:
-            return None
-
-        return {
-            "mean": float(np.mean(validos)),
-            "min": float(np.min(validos)),
-            "max": float(np.max(validos)),
-        }
-    except Exception:
-        return None
-
-
-async def calcular_e_salvar_ndvi(db: Session, area_prad: AreaPrad, geojson_geom: dict) -> None:
-    """Task principal: calcula NDVI real e salva no banco."""
-    registros = await buscar_ndvi_mensal(geojson_geom, meses=12)
-
-    for r in registros:
-        existente = db.query(NdviHistorico).filter(
-            NdviHistorico.area_prad_id == area_prad.id,
-            NdviHistorico.data_referencia == r["data_referencia"],
-        ).first()
-        if not existente:
-            db.add(NdviHistorico(area_prad_id=area_prad.id, **r))
-
-    if registros:
-        ndvi_atual = registros[-1]["ndvi_medio"]
-        area_prad.ndvi_atual = ndvi_atual
-        area_prad.status_semaforo = calcular_semaforo(ndvi_atual)
-
-    db.commit()
+            dias = (area.data_meta_final - date.today()).days
+            
+            # Matriz de Urgência: Transição de status conforme a data se aproxima.
+            db.add(Alerta(
+                imovel_id=area.imovel_id,
+                area_prad_id=area.id,
+                tipo="prazo",
+                severidade="alta" if dias <= 7 else "media",
+                titulo=f"Prazo do PRAD vence em {dias} dias",
+                descricao=f"A área '{area.nome}' tem prazo de conclusão em {area.data_meta_final.strftime('%d/%m/%Y')}.",
+            ))
+        db.commit()
+    finally:
+        db.close()
 
 
-def atualizar_semaforo(db: Session, area_prad: AreaPrad) -> str:
-    ultimo = (
+def _verificar_alerta_ndvi(db, area: AreaPrad) -> None:
+    """
+    Motor de Regras para Identificação de Degradação (Tendência de Queda).
+    
+    Contexto de Negócio: O NDVI é muito sensível a ruídos atmosféricos (ex: nuvens esparsas)
+    ou eventos normais (ex: transição de estação chuvosa para seca). Avaliar a queda 
+    em apenas um mês gera falsos positivos (Spam de Alertas). 
+    A regra de "2 meses consecutivos" atesta matematicamente uma tendência real 
+    de perda de biomassa (ex: invasão de gado, incêndio prévio ou desmatamento).
+    """
+    historico = (
         db.query(NdviHistorico)
-        .filter(NdviHistorico.area_prad_id == area_prad.id)
+        .filter(NdviHistorico.area_prad_id == area.id)
         .order_by(NdviHistorico.data_referencia.desc())
-        .first()
+        .limit(3)
+        .all()
     )
-    if not ultimo:
-        return area_prad.status_semaforo
+    
+    if len(historico) < 2:
+        return
 
-    status = calcular_semaforo(float(ultimo.ndvi_medio))
-    area_prad.ndvi_atual = ultimo.ndvi_medio
-    area_prad.status_semaforo = status
-    db.commit()
-    return status
+    # Compara a medição atual [0] com o mês anterior [1]
+    if historico[0].ndvi_medio < historico[1].ndvi_medio:
+        # Confirma a tendência validando o mês anterior [1] com o atrasado [2]
+        if len(historico) == 3 and historico[1].ndvi_medio < historico[2].ndvi_medio:
+            
+            # Debouncing: Não cria o mesmo alerta de degradação se o produtor ainda
+            # não tomou ciência do aviso anterior (lido == False).
+            ja_existe = db.query(Alerta).filter(
+                Alerta.area_prad_id == area.id,
+                Alerta.tipo == "ndvi",
+                Alerta.lido == False,
+            ).first()
+            
+            if not ja_existe:
+                db.add(Alerta(
+                    imovel_id=area.imovel_id,
+                    area_prad_id=area.id,
+                    tipo="ndvi",
+                    severidade="alta",
+                    titulo="NDVI em queda por 2 meses consecutivos",
+                    descricao=f"A área '{area.nome}' apresentou redução de vegetação nos últimos 2 meses.",
+                ))
+                db.commit()

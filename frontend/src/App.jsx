@@ -5,10 +5,11 @@ import HomePage from './pages/HomePage'
 import LoginPage from './pages/LoginPage'
 import Dashboard from './pages/Dashboard'
 import PropriedadePage from './pages/PropriedadePage'
+import TransparenciaPage from './pages/TransparenciaPage'
 
 export default function App() {
   const [lang, setLang] = useState(() => localStorage.getItem("regen_lang") || "pt")
-  const [route, setRoute] = useState("home") // home | login | dash | property
+  const [route, setRoute] = useState("home") // home | login | dash | property | transparencia
   const [auth, setAuth] = useState(() => !!localStorage.getItem("access_token"))
   const [showAuth, setShowAuth] = useState(false)
   const [activeProp, setActiveProp] = useState(null)
@@ -48,7 +49,8 @@ export default function App() {
   return (
     <div style={{ minHeight: "100vh" }}>
       {route === "home" && !isAuth && (
-        <HomePage lang={lang} setLang={handleSetLang} t={t} onLogin={requestLogin} onGoHome={goHome} onLogout={handleLogout}/>
+        <HomePage lang={lang} setLang={handleSetLang} t={t} onLogin={requestLogin} onGoHome={goHome} onLogout={handleLogout}
+          onTransparencia={() => setRoute("transparencia")}/>
       )}
 
       {(route === "home" && isAuth) && (
@@ -58,6 +60,7 @@ export default function App() {
           setProperties={setProperties}
           onOpen={openProperty}
           onGoHome={goHome} onLogout={handleLogout}
+          onTransparencia={() => setRoute("transparencia")}
         />
       )}
 
@@ -68,6 +71,7 @@ export default function App() {
           setProperties={setProperties}
           onOpen={openProperty}
           onGoHome={goHome} onLogout={handleLogout}
+          onTransparencia={() => setRoute("transparencia")}
         />
       )}
 
@@ -76,6 +80,15 @@ export default function App() {
           t={t} lang={lang} setLang={handleSetLang}
           propertyFromState={activeProp}
           onBack={() => { setRoute("dash"); window.scrollTo(0, 0) }}
+          onGoHome={goHome} onLogout={handleLogout}
+          onTransparencia={() => setRoute("transparencia")}
+        />
+      )}
+
+      {route === "transparencia" && (
+        <TransparenciaPage
+          lang={lang} setLang={handleSetLang} t={t}
+          onLogin={requestLogin}
           onGoHome={goHome} onLogout={handleLogout}
         />
       )}

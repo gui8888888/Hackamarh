@@ -1,9 +1,13 @@
-"""initial_schema
+"""
+initial_schema
 
 Revision ID: a1cc01702637
 Revises:
 Create Date: 2026-05-30
 
+Migração inicial do banco de dados MVP para monitoramento ambiental.
+Estabelece a fundação de dados espaciais via PostGIS para o cruzamento de
+imóveis rurais (CAR), Planos de Recuperação de Áreas Degradadas (PRAD) e monitoramento via satélite.
 """
 from typing import Sequence, Union
 
@@ -18,6 +22,11 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
+    """
+    Aplica as alterações no esquema do banco de dados.
+    Habilita suporte geoespacial e estrutura os domínios core (Usuários, Imóveis e Alertas).
+    """
+    # Necessário para o suporte nativo a tipos espaciais (Geometry) utilizados pelo GeoAlchemy2.
     op.execute("CREATE EXTENSION IF NOT EXISTS postgis")
 
     op.create_table(
@@ -35,6 +44,9 @@ def upgrade() -> None:
         sa.UniqueConstraint("cpf_cnpj"),
     )
 
+    # No contexto de Negócio, a estrutura baseada no formato do Cadastro Ambiental Rural (CAR).
+    # Escolhemos o SRID 4326 (WGS 84) como padrão em todas as geometrias por ser o 
+    # sistema de coordenadas geográficas nativamente consumido pelas bibliotecas de mapas no frontend.
     op.create_table(
         "imoveis",
         sa.Column("id", sa.UUID(), nullable=False),
@@ -84,6 +96,10 @@ def upgrade() -> None:
         sa.Column("geom", geoalchemy2.types.Geometry("POLYGON", srid=4326), nullable=False),
         sa.Column("data_inicio_prad", sa.Date(), nullable=True),
         sa.Column("data_meta_final", sa.Date(), nullable=True),
+        
+        # HACK: Desnormalização do 'ndvi_atual' e 'status_semaforo' diretamente na área do PRAD.
+        # Utilizado temporariamente no MVP para evitar JOINs pesados com a tabela de histórico e 
+        # garantir tempo de resposta sub-segundo na renderização do dashboard principal.
         sa.Column("ndvi_atual", sa.Numeric(5, 4), nullable=True),
         sa.Column(
             "status_semaforo",
@@ -148,6 +164,8 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
     )
 
+    # TODO: Em um pós-MVP, ideal implementar upload assíncrono e armazenamento das evidências em um bucket.
+    # O modelo atual assume URLs pré-assinadas ou estáticas geradas via API externa.
     op.create_table(
         "evidencias_campo",
         sa.Column("id", sa.UUID(), nullable=False),
@@ -176,12 +194,17 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["area_prad_id"], ["areas_prad.id"]),
         sa.PrimaryKeyConstraint("id"),
     )
+    
+    # Índice composto otimizado para a query de "NDVI mais recente" por área.
     op.create_index(
         "idx_ndvi_area_data",
         "ndvi_historico",
         ["area_prad_id", sa.text("data_referencia DESC")],
     )
 
+    # Decisão de Arquitetura: Os Focos de Calor não possuem Foreign Key para 'imoveis'.
+    # Como são importados em massa de fontes públicas, o vínculo com os imóveis
+    # é calculado dinamicamente em tempo de execução via intersecção espacial.
     op.create_table(
         "focos_calor",
         sa.Column("id", sa.BigInteger(), autoincrement=True, nullable=False),
@@ -195,6 +218,10 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    """
+    Reverte a migração inicial, destruindo as tabelas de domínio em cascata reversa.
+    Também elimina os ENUMs customizados do banco de dados para garantir idempotência.
+    """
     op.drop_table("focos_calor")
     op.drop_index("idx_ndvi_area_data", table_name="ndvi_historico")
     op.drop_table("ndvi_historico")

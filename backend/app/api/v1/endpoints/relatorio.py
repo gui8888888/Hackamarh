@@ -1,5 +1,11 @@
 """
-Geração de relatório PDF com status da propriedade: imóvel, NDVI, alertas e licenças.
+Motor de Geração de Relatórios de Conformidade Ambiental (Dossiê ESG).
+
+Consolida as informações de geolocalização, índices de biomassa (NDVI), pendências
+legais e histórico em um documento estático. 
+Contexto de Negócio: Essencial para o setor do agronegócio, pois permite que o produtor
+baixe o dossiê para apresentar offline em agências bancárias (para liberação de 
+crédito rural) ou durante vistorias físicas onde não há cobertura de internet.
 """
 import io
 import uuid
@@ -49,11 +55,17 @@ def gerar_relatorio(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
+    """
+    Gera e faz o stream do relatório PDF em tempo real.
+    """
     imovel = db.query(Imovel).filter(
         Imovel.id == imovel_id,
         Imovel.usuario_id == current_user.id,
     ).first()
+    
     if not imovel:
+        # HACK: Importação inline. Idealmente, HTTPException deve vir no topo do arquivo.
+        # Mantido assim no MVP para agilidade, mas deve ser refatorado para manter o padrão PEP-8.
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Imóvel não encontrado")
 
@@ -61,9 +73,17 @@ def gerar_relatorio(
     licencas = db.query(Licenca).filter(Licenca.imovel_id == imovel_id).order_by(Licenca.data_emissao.desc()).all()
     alertas = db.query(Alerta).filter(Alerta.imovel_id == imovel_id, Alerta.lido == False).order_by(Alerta.criado_em.desc()).limit(10).all()
 
+    # TODO: Delegação de Tarefas CPU-Bound.
+    # A geração de PDF bloqueia o Event Loop do servidor web. Em produção sob alto tráfego,
+    # isso gerará gargalos (Timeouts) para outros usuários. Pós-MVP, a requisição deve
+    # retornar um "202 Accepted", enfileirar o job (Celery/SQS) e notificar via Webhook/WebSocket
+    # quando o PDF for salvo em um storage (S3) para download.
     pdf_bytes = _gerar_pdf(imovel, areas, licencas, alertas, db)
 
     nome = (imovel.nome or imovel.codigo_car).replace(" ", "_")
+    
+    # Decisão Arquitetural: O uso de StreamingResponse evita escrever o PDF no disco
+    # do servidor (file system), mantendo a aplicação "Stateless" e pronta para Docker.
     return StreamingResponse(
         io.BytesIO(pdf_bytes),
         media_type="application/pdf",
@@ -72,6 +92,11 @@ def gerar_relatorio(
 
 
 def _gerar_pdf(imovel, areas, licencas, alertas, db) -> bytes:
+    """
+    Constrói a árvore de elementos visuais do PDF via ReportLab.
+    A escolha pelo ReportLab (ao invés de HTML-to-PDF via Puppeteer) garante 
+    uma imagem Docker muito mais leve e renderização muito mais rápida no MVP.
+    """
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=2*cm, rightMargin=2*cm, topMargin=2*cm, bottomMargin=2*cm)
     styles = getSampleStyleSheet()
@@ -133,10 +158,16 @@ def _gerar_pdf(imovel, areas, licencas, alertas, db) -> bytes:
         story.append(t2)
 
         # Histórico NDVI por área
+        # FIXME: Padrão N+1 Queries e Quebra de Separação de Conceitos (SRP).
+        # Fazer queries de banco de dados (db.query) de forma iterativa dentro da função 
+        # que desenha o PDF degrada a performance (1 query para cada área PRAD = N+1).
+        # O ideal é carregar os dados em memória antecipadamente no controller usando 
+        # `joinedload` e passar apenas dicionários ou objetos puros para o `_gerar_pdf`.
         for a in areas:
             historico = db.query(NdviHistorico).filter(
                 NdviHistorico.area_prad_id == a.id
             ).order_by(NdviHistorico.data_referencia.desc()).limit(6).all()
+            
             if historico:
                 story.append(Spacer(1, 8))
                 story.append(Paragraph(f"NDVI — {a.nome} (últimos meses)", label_style))

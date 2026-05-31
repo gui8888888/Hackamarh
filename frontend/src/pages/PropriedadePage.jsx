@@ -129,9 +129,24 @@ function semaforo(ndvi) {
   return "danger"
 }
 
-export default function PropriedadePage({ t, lang, setLang, propertyFromState, onBack, onGoHome, onLogout }) {
-  const [layers, setLayers] = useState({ app: true, rl: true, prad: true, fire: true, sat: true })
+function outerPolygon(geom) {
+  if (!geom?.coordinates) return []
+  const c = geom.coordinates
+  if (geom.type === 'Polygon') return c
+  if (geom.type === 'MultiPolygon') return c[0] || []
+  return []
+}
+
+function centroidFromRings(rings) {
+  if (!rings?.length || !rings[0]?.length) return null
+  const ring = rings[0]
+  const sum = ring.reduce((acc, p) => [acc[0] + p[0], acc[1] + p[1]], [0, 0])
+  return [sum[1] / ring.length, sum[0] / ring.length] // [lat, lon]
+}
+
+export default function PropriedadePage({ t, lang, setLang, propertyFromState, onBack, onGoHome, onLogout, onTransparencia }) {
   const [showReports, setShowReports] = useState(false)
+  const [layers, setLayers] = useState({ sat: true, app: true, rl: true, prad: true, fire: false })
 
   // Dados da API
   const [mapa, setMapa] = useState(null)
@@ -152,7 +167,7 @@ export default function PropriedadePage({ t, lang, setLang, propertyFromState, o
 
     api.get(`/imoveis/${imovelId}/mapa`).then(r => setMapa(r.data)).catch(() => {})
     api.get(`/imoveis/${imovelId}/prad`).then(r => setPradAreas(r.data)).catch(() => {})
-    api.get(`/alertas?imovel_id=${imovelId}`).then(r => setAlerts(r.data)).catch(() => {})
+    api.get(`/alertas?imovel_id=${imovelId}`).then(r => setAlerts(Array.isArray(r.data) ? r.data : r.data?.alertas || [])).catch(() => {})
     api.get(`/imoveis/${imovelId}/licencas`).then(r => setLicenses(r.data?.licencas || [])).catch(() => {})
     api.get(`/imoveis/${imovelId}/timeline`).then(r => setTimeline(r.data)).catch(() => {})
   }, [imovelId])
@@ -162,48 +177,60 @@ export default function PropriedadePage({ t, lang, setLang, propertyFromState, o
     const token = localStorage.getItem("access_token")
     if (!token || token === "demo-token") return
 
+    // NDVI do primeiro PRAD com dados
     pradAreas.forEach(p => {
       api.get(`/prad/${p.id}/ndvi`).then(r => {
-        if (r.data?.length) setNdviSeries(r.data)
-        const prad = pradAreas[0]
-        if (prad) {
-          api.get(`/prad/${prad.id}/evidencias`).then(ev => setEvidencias(ev.data)).catch(() => {})
-        }
+        if (r.data?.length) setNdviSeries(prev => prev.length ? prev : r.data)
       }).catch(() => {})
     })
+
+    // Evidências do primeiro PRAD
+    api.get(`/prad/${pradAreas[0].id}/evidencias`).then(r => setEvidencias(r.data || [])).catch(() => {})
   }, [pradAreas])
 
   const _t = t || (k => k)
 
-  // Constrói geo a partir dos dados da API ou fallback mínimo do propertyFromState
-  const geo = mapa ? {
-    perimetro: mapa.perimetro?.coordinates || [],
-    app: mapa.app?.coordinates || [],
-    rl: mapa.rl?.coordinates || [],
+  // Constrói geo a partir dos dados da API
+  const perimeterRings = mapa ? outerPolygon(mapa.perimetro) : []
+  const appRings = mapa ? outerPolygon(mapa.app) : []
+  const rlRings = mapa ? outerPolygon(mapa.reserva_legal) : []
+  const mapCenter = centroidFromRings(perimeterRings) || [-10.25, -48.33]
+  const mapZoom = perimeterRings.length ? 13 : 8
+
+  const geo = {
+    perimetro: perimeterRings,
+    app: appRings,
+    rl: rlRings,
     prad: pradAreas.map(a => ({
       id: a.id,
       name: a.nome,
       status: a.status_semaforo,
-      recovery: Math.round((a.ndvi_atual || 0) / 1 * 100),
+      recovery: Math.round((a.ndvi_atual || 0) * 100),
+      // geom_geojson é Polygon → coordinates[0] é o anel externo em [lon,lat]
+      geom: a.geom_geojson?.coordinates ? [a.geom_geojson.coordinates[0]] : undefined,
     })),
-  } : { perimetro: [], app: [], rl: [], prad: [] }
+  }
 
-  const ndviData = ndviSeries.map(n => ({ month: n.data_referencia?.slice(0, 7) || "", ndvi: n.ndvi_medio }))
+  // Key muda quando os dados chegam, forçando remount do MapView
+  const mapKey = `${imovelId}-${perimeterRings.length}-${pradAreas.length}`
 
-  const ndviCurrent = property.ndviCurrent ?? (ndviData.length ? ndviData[ndviData.length - 1].ndvi : 0)
-  const ndviTrend = property.ndviTrend ?? (ndviData.length >= 2 ? ndviData[ndviData.length - 1].ndvi - ndviData[ndviData.length - 2].ndvi : 0)
+  const ndviData = ndviSeries.map(n => ({ month: n.data_referencia?.slice(0, 7) || "", value: Number(n.ndvi_medio) }))
+
+  const ndviCurrent = property.ndviCurrent ?? (ndviData.length ? ndviData[ndviData.length - 1].value : 0)
+  const ndviTrend = property.ndviTrend ?? (ndviData.length >= 2 ? ndviData[ndviData.length - 1].value - ndviData[ndviData.length - 2].value : 0)
 
   const ndviDisplay = ndviData.length ? ndviData : (property.ndvi || [])
 
+  const areaDisplay = property.area_total_ha ? `${Number(property.area_total_ha).toFixed(1)} ${_t("common.hectares")}` : "–"
   const meta = [
-    { icon: "ruler",    label: _t("prop.area_label"), value: `${property.area || "–"} ${_t("common.hectares")}` },
-    { icon: "leaf",     label: _t("prop.biome"),      value: property.biome || "Cerrado" },
+    { icon: "ruler",    label: _t("prop.area_label"), value: areaDisplay },
+    { icon: "leaf",     label: _t("prop.biome"),      value: "Cerrado" },
     { icon: "calendar", label: _t("prop.deadline"),   value: "Dez 2026" },
   ]
 
   return (
     <div style={{ minHeight: "100vh", background: "var(--bg)" }}>
-      <Navbar mode="logged" lang={lang} setLang={setLang} t={_t} onGoHome={onGoHome} onLogout={onLogout}/>
+      <Navbar mode="logged" lang={lang} setLang={setLang} t={_t} onGoHome={onGoHome} onLogout={onLogout} onTransparencia={onTransparencia}/>
 
       <div style={{ maxWidth: "var(--maxw)", margin: "0 auto", padding: "clamp(20px,3vw,32px) clamp(16px,4vw,32px) 64px" }}>
         <button onClick={() => onBack?.()}
@@ -219,10 +246,10 @@ export default function PropriedadePage({ t, lang, setLang, propertyFromState, o
               <StatusBadge status={property.status || semaforo(ndviCurrent)} t={_t}/>
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--ink-soft)", fontSize: 15, marginTop: 10 }}>
-              <Icon name="mapPin" size={16} stroke="var(--terra)"/> {property.municipality || property.municipio || "—"}
-              {property.car && <>
+              <Icon name="mapPin" size={16} stroke="var(--terra)"/> {property.municipio || property.nome || "Tocantins"}
+              {property.codigo_car && <>
                 <span style={{ color: "var(--line-strong)", margin: "0 4px" }}>•</span>
-                <span style={{ fontFamily: "monospace", fontSize: 12.5, color: "var(--ink-faint)" }}>{property.car.slice(0, 17)}…</span>
+                <span style={{ fontFamily: "monospace", fontSize: 12.5, color: "var(--ink-faint)" }}>{property.codigo_car.slice(0, 17)}…</span>
               </>}
             </div>
           </div>
@@ -242,8 +269,16 @@ export default function PropriedadePage({ t, lang, setLang, propertyFromState, o
         </div>
 
         <div className="prop-grid" style={{ display: "grid", gridTemplateColumns: "minmax(0,1.35fr) minmax(0,1fr)", gap: 22, alignItems: "start" }}>
-          <div className="map-col" style={{ position: "sticky", top: 88, height: "min(74vh,720px)", borderRadius: "var(--radius)", boxShadow: "var(--shadow)" }}>
-            <MapView property={property} geo={geo} layers={layers} setLayers={setLayers} t={_t}/>
+          
+          <div className="map-col" style={{ position: "sticky", top: 88, height: "min(74vh,720px)", borderRadius: "var(--radius)", boxShadow: "var(--shadow)", overflow: "hidden" }}>
+            <MapView
+              key={mapKey}
+              property={{ id: imovelId, name: property.nome || property.codigo_car, center: mapCenter, zoom: mapZoom }}
+              geo={geo}
+              layers={layers}
+              setLayers={setLayers}
+              t={_t}
+            />
           </div>
 
           <div style={{ display: "flex", flexDirection: "column", gap: 22 }}>

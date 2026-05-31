@@ -7,6 +7,19 @@
     <title>Regenera — Monitoramento de Áreas Degradadas</title>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+      .munic-tooltip {
+        background: rgba(10,20,30,.82);
+        border: none;
+        border-radius: 7px;
+        color: #fff;
+        padding: 5px 10px;
+        box-shadow: 0 2px 8px rgba(0,0,0,.4);
+        font-family: inherit;
+        pointer-events: none;
+      }
+      .munic-tooltip::before { display: none; }
+    </style>
   </head>
   <body>
     <div id="root"></div>

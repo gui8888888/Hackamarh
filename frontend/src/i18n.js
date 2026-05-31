@@ -343,7 +343,11 @@ const DICT = {
   },
 }
 
-export const langs = ["pt", "en", "es"]
+export const langs = [
+  { code: "pt", label: "Português" },
+  { code: "en", label: "English" },
+  { code: "es", label: "Español" },
+]
 
 export function makeT(lang) {
   const d = DICT[lang] || DICT.pt

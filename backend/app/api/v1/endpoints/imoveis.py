@@ -1,3 +1,11 @@
+"""
+Gestão do Domínio de Imóveis Rurais.
+
+Atua como o núcleo (Core Domain) da aplicação. Agrega os dados do Cadastro 
+Ambiental Rural (CAR) e serve de base para todo o monitoramento de conformidade 
+(Alertas, PRADs e Licenças). Este módulo faz a ponte entre a representação textual
+e a representação geoespacial (GeoJSON/WKB) para consumo do Frontend.
+"""
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -10,6 +18,7 @@ from app.core.security import get_current_user
 from app.models.area_prad import AreaPrad
 from app.models.imovel import Imovel
 from app.models.usuario import Usuario
+from app.services.alerta_service import sincronizar_status_imovel
 from app.schemas.imovel import (
     ImovelDetalheResponse,
     ImovelResponse,
@@ -28,9 +37,17 @@ async def vincular_imovel(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
+    """
+    Vincula um Imóvel Rural ao usuário via integração com a base oficial do CAR.
+    Delega a fonte da verdade (geometrias e áreas) para o serviço governamental,
+    garantindo que o sistema interno tenha dados auditáveis e oficiais.
+    """
     if db.query(Imovel).filter(Imovel.codigo_car == body.codigo_car).first():
         raise HTTPException(status_code=400, detail="Código CAR já cadastrado")
 
+    # Tratamento de resiliência: O sistema governamental do SICAR/GeoServer tem 
+    # histórico de instabilidade. O encapsulamento com try/except e o retorno 502 (Bad Gateway) 
+    # deixam claro para o cliente que a falha é na dependência externa, não na nossa API.
     try:
         dados = await buscar_imovel_car(body.codigo_car)
     except ValueError as e:
@@ -41,6 +58,10 @@ async def vincular_imovel(
             detail="Não foi possível consultar o GeoServer CAR. Verifique o código e tente novamente.",
         )
 
+    # HACK: Fallback de município cravado (1721000 - Palmas/TO).
+    # Como o MVP foi modelado para a região de Tocantins, aplicamos esse default temporário 
+    # caso o GeoServer não retorne o IBGE. Pós-MVP, implementar uma rotina de reverse geocoding
+    # (ex: PostGIS ST_Contains) sobre a malha municipal do IBGE.
     imovel = Imovel(
         usuario_id=current_user.id,
         codigo_car=dados["codigo_car"],
@@ -55,6 +76,13 @@ async def vincular_imovel(
     db.add(imovel)
     db.commit()
     db.refresh(imovel)
+
+    try:
+        from app.services.demo_seed_service import seed_imovel
+        seed_imovel(db, imovel)
+    except Exception:
+        pass
+
     return imovel
 
 
@@ -63,6 +91,9 @@ def listar_imoveis(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
+    """
+    Retorna a listagem simples de imóveis para popular selects/menus de navegação.
+    """
     return db.query(Imovel).filter(Imovel.usuario_id == current_user.id).all()
 
 
@@ -72,7 +103,17 @@ def detalhe_imovel(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
+    """
+    Retorna a visão unificada do imóvel, agregando os dados de geometria para o mapa inicial.
+    """
     imovel = _get_imovel_or_404(db, imovel_id, current_user.id)
+    
+    # FIXME: Side-Effect em rota de leitura (Anti-pattern REST).
+    # Recalcular o status do imóvel dentro de um GET impacta a latência e viola a idempotência.
+    # Aceitável para a PoC/MVP, mas deve ser movido para uma arquitetura Event-Driven (RabbitMQ/Kafka)
+    # ou triggado no momento em que as evidências/alertas são atualizados.
+    sincronizar_status_imovel(db, imovel)  
+    
     resp = ImovelDetalheResponse.model_validate(imovel)
     resp.geom_perimetro_geojson = wkb_to_geojson(imovel.geom_perimetro)
     resp.geom_app_geojson = wkb_to_geojson(imovel.geom_app)
@@ -86,10 +127,21 @@ def mapa_imovel(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
+    """
+    Constrói as camadas (layers) prontas para renderização nas bibliotecas de mapa (ex: Leaflet/Mapbox).
+    Estrutura os dados espaciais no formato GeoJSON FeatureCollection para delegar o trabalho de 
+    apresentação visual unicamente ao Frontend.
+    """
     imovel = _get_imovel_or_404(db, imovel_id, current_user.id)
 
+    # TODO: Otimização de Processamento Espacial (PostGIS em vez de Python).
+    # O módulo importa `ST_AsGeoJSON`, mas não o utiliza na query. Converter de WKB para GeoJSON 
+    # utilizando processamento Python em um loop (wkb_to_geojson) onera a CPU da API.
+    # Para produção, a query deve extrair o GeoJSON diretamente do banco de dados: 
+    # ex: `db.query(AreaPrad.id, ST_AsGeoJSON(AreaPrad.geom).label('geojson')).filter(...)`
     areas_prad = db.query(AreaPrad).filter(AreaPrad.imovel_id == imovel_id).all()
     prad_features = []
+    
     for area in areas_prad:
         geojson = wkb_to_geojson(area.geom)
         if geojson:
@@ -115,6 +167,10 @@ def mapa_imovel(
 
 
 def _get_imovel_or_404(db: Session, imovel_id: uuid.UUID, usuario_id: uuid.UUID) -> Imovel:
+    """
+    Validador centralizado de Tenant Isolation. Garante que o imóvel acessado pertence
+    ao produtor autenticado (prevenção contra IDOR).
+    """
     imovel = db.query(Imovel).filter(
         Imovel.id == imovel_id,
         Imovel.usuario_id == usuario_id,

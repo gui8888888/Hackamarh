@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import Navbar from '../components/Navbar'
-import { Btn, Card, Field, KpiCard, StatusBadge, StatusDot, STATUS_COLOR } from '../components/ui'
+import { Btn, Card, KpiCard, StatusBadge, StatusDot, STATUS_COLOR } from '../components/ui'
 import Icon from '../icons'
-import { PROPERTIES, NEW_PROPERTY } from '../data'
+import api from '../api/client'
 
 function MiniStat({ label, value, trend, danger }) {
   return (
@@ -16,34 +16,45 @@ function MiniStat({ label, value, trend, danger }) {
   )
 }
 
+function semaforo(ndvi) {
+  if (!ndvi) return "warn"
+  if (ndvi >= 0.6) return "ok"
+  if (ndvi >= 0.3) return "warn"
+  return "danger"
+}
+
 function PropertyCard({ p, t, onOpen, delay }) {
+  const status = p.status_regularizacao === "regular" ? "ok" : p.status_regularizacao === "irregular" ? "danger" : "warn"
+  const ndvi = p.ndvi_atual || 0
+  const alerts = p.total_alertas || 0
+
   return (
     <Card hover pad={0} className="anim-fade-up" style={{ overflow: "hidden", display: "flex", flexDirection: "column", animationDelay: delay }}>
-      {/* mini map banner */}
-      <div style={{ position: "relative", height: 116, background: "linear-gradient(120deg,#3f5e3a,#7e8a4a)", overflow: "hidden" }}>
-        <svg viewBox="0 0 400 120" width="100%" height="100%" preserveAspectRatio="xMidYMid slice" style={{ position: "absolute", inset: 0 }}>
-          <path d="M-20,30 C90,70 140,60 220,90 C300,118 340,110 420,120" stroke="#43a1b1" strokeWidth="14" fill="none" opacity="0.5"/>
-          <polygon points="30,20 360,12 380,100 60,108" fill="none" stroke="#a3de36" strokeWidth="2.5"/>
-          <polygon points="220,30 300,26 312,70 232,78" fill={STATUS_COLOR[p.status].dot} fillOpacity="0.55" stroke={STATUS_COLOR[p.status].dot} strokeWidth="2"/>
-        </svg>
-        <span style={{ position: "absolute", top: 12, right: 12 }}><StatusBadge status={p.status} t={t} size="sm"/></span>
+      <div style={{ position: "relative", height: 116, overflow: "hidden" }}>
+        {/* Nova imagem substituindo o mapa SVG no card do Dashboard */}
+        <img 
+          src="/propriedade_preview.png" 
+          alt="Preview da propriedade" 
+          style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} 
+        />
+        <span style={{ position: "absolute", top: 12, right: 12 }}><StatusBadge status={status} t={t} size="sm"/></span>
       </div>
       <div style={{ padding: 20, display: "flex", flexDirection: "column", flex: 1 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <StatusDot status={p.status} size={12} pulse/>
-          <h3 style={{ fontSize: 19, lineHeight: 1.15 }}>{p.name}</h3>
+          <StatusDot status={status} size={12} pulse/>
+          <h3 style={{ fontSize: 19, lineHeight: 1.15 }}>{p.nome || p.codigo_car}</h3>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--ink-soft)", fontSize: 14, marginTop: 7 }}>
-          <Icon name="mapPin" size={15} stroke="var(--terra)"/> {p.municipality}
+          <Icon name="mapPin" size={15} stroke="var(--terra)"/> {p.nome || p.municipio_ibge}
         </div>
         <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
-          <MiniStat label={t("prop.area_label")} value={`${p.area} ${t("common.hectares")}`}/>
-          <MiniStat label="NDVI" value={p.ndviCurrent.toFixed(2)} trend={p.ndviTrend}/>
-          <MiniStat label={t("dash.kpi_alerts").split(" ")[0]} value={p.alerts} danger={p.alerts > 0}/>
+          <MiniStat label={t("prop.area_label")} value={`${p.area_total_ha ? Number(p.area_total_ha).toFixed(0) : "–"} ${t("common.hectares")}`}/>
+          <MiniStat label="NDVI" value={ndvi ? ndvi.toFixed(2) : "–"} trend={null}/>
+          <MiniStat label={t("dash.kpi_alerts").split(" ")[0]} value={alerts} danger={alerts > 0}/>
         </div>
         <div style={{ flex: 1 }}/>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 18, paddingTop: 16, borderTop: "1px solid var(--line)" }}>
-          <span style={{ fontSize: 12, color: "var(--ink-faint)" }}>{t("dash.last_update")} {p.lastUpdate}</span>
+          <span style={{ fontSize: 12, color: "var(--ink-faint)" }}>{t("dash.last_update")} {p.importado_em ? new Date(p.importado_em).toLocaleDateString("pt-BR") : "–"}</span>
           <Btn variant="teal" size="sm" iconRight="arrowRight" onClick={() => onOpen(p)}>{t("dash.open_map")}</Btn>
         </div>
       </div>
@@ -52,12 +63,34 @@ function PropertyCard({ p, t, onOpen, delay }) {
 }
 
 function LinkPropertyModal({ t, onClose, onConfirm }) {
-  const np = NEW_PROPERTY
   const [step, setStep] = useState("form")
   const [car, setCar] = useState("")
+  const [error, setError] = useState("")
+  const [imovelCriado, setImovelCriado] = useState(null)
 
-  function search() { setStep("searching"); setTimeout(() => setStep("preview"), 1400) }
-  function confirm() { setStep("confirming"); setTimeout(() => { onConfirm(); setStep("done") }, 1200) }
+  async function search() {
+    if (!car.trim()) return
+    setStep("searching")
+    setError("")
+    try {
+      const token = localStorage.getItem("access_token")
+      if (!token || token === "demo-token") {
+        setTimeout(() => setStep("preview"), 1400)
+        return
+      }
+      const resp = await api.post("/imoveis", { codigo_car: car.trim() })
+      setImovelCriado(resp.data)
+      setStep("preview")
+    } catch (e) {
+      setError(e.response?.data?.detail || "Erro ao buscar propriedade.")
+      setStep("form")
+    }
+  }
+
+  function confirm() {
+    setStep("confirming")
+    setTimeout(() => { onConfirm(imovelCriado); setStep("done") }, 900)
+  }
 
   return (
     <div onMouseDown={onClose} style={{ position: "fixed", inset: 0, zIndex: 1000, background: "rgba(43,52,52,.55)", backdropFilter: "blur(5px)", display: "grid", placeItems: "center", padding: 18 }} className="anim-fade-in">
@@ -74,6 +107,7 @@ function LinkPropertyModal({ t, onClose, onConfirm }) {
           {(step === "form" || step === "searching") && (
             <>
               <p style={{ color: "var(--ink-soft)", fontSize: 14, margin: "0 0 20px", lineHeight: 1.5 }}>{t("link.sub")}</p>
+              {error && <div style={{ color: "var(--danger)", fontSize: 13.5, marginBottom: 14, padding: "10px 14px", borderRadius: 10, background: "var(--danger-bg)" }}>{error}</div>}
               <label style={{ display: "block" }}>
                 <span style={{ display: "block", fontWeight: 600, fontSize: 14, marginBottom: 8, color: "var(--ink)" }}>{t("link.car_label")}</span>
                 <input value={car} onChange={e => setCar(e.target.value.toUpperCase())} placeholder={t("link.car_ph")}
@@ -93,17 +127,22 @@ function LinkPropertyModal({ t, onClose, onConfirm }) {
                 <Icon name="check" size={20} stroke="var(--ok)" strokeWidth={2.5}/> {t("link.found")}
               </div>
               <div style={{ border: "1px solid var(--line)", borderRadius: 16, overflow: "hidden" }}>
-                <div style={{ position: "relative", height: 100, background: "linear-gradient(120deg,#3f5e3a,#7e8a4a)" }}>
-                  <svg viewBox="0 0 460 100" width="100%" height="100%" style={{ position: "absolute", inset: 0 }}>
-                    <polygon points="40,18 410,10 432,88 70,94" fill="none" stroke="#a3de36" strokeWidth="3"/>
-                  </svg>
+                <div style={{ position: "relative", height: 100, overflow: "hidden" }}>
+                  
+                  {/* Nova imagem substituindo a faixa SVG no Modal */}
+                  <img 
+                    src="/propriedade_preview.png" 
+                    alt="Área detectada" 
+                    style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} 
+                  />
+
                   <span style={{ position: "absolute", top: 10, left: 10, background: "rgba(0,0,0,.6)", color: "#fff", fontSize: 11, fontWeight: 600, padding: "3px 8px", borderRadius: 999, display: "flex", alignItems: "center", gap: 5 }}>
                     <Icon name="satellite" size={12} stroke="#a3de36"/> {t("link.detected")}
                   </span>
                 </div>
                 <div style={{ padding: 16 }}>
-                  <h3 style={{ fontSize: 18 }}>Fazenda Paraíso</h3>
-                  <p style={{ fontSize: 13, color: "var(--ink-soft)", marginTop: 6 }}>Palmas / TO · 520 ha · Cerrado</p>
+                  <h3 style={{ fontSize: 18 }}>{car}</h3>
+                  <p style={{ fontSize: 13, color: "var(--ink-soft)", marginTop: 6 }}>Tocantins · Importado do CAR/SICAR</p>
                 </div>
               </div>
               <div style={{ display: "flex", gap: 10, marginTop: 18 }}>
@@ -131,56 +170,65 @@ function LinkPropertyModal({ t, onClose, onConfirm }) {
   )
 }
 
-export default function Dashboard({ t, lang, setLang, onOpen, properties, setProperties, onGoHome, onLogout }) {
+export default function Dashboard({ t, lang, setLang, onOpen, onGoHome, onLogout, onTransparencia }) {
   const [filter, setFilter] = useState("all")
   const [showLink, setShowLink] = useState(false)
-  const props = properties || PROPERTIES
+  const [imoveis, setImoveis] = useState([])
+  const [loading, setLoading] = useState(true)
 
-  const regular = props.filter(p => p.status === "ok").length
-  const totalAlerts = props.reduce((s, p) => s + p.alerts, 0)
-  const totalArea = props.reduce((s, p) => s + p.area, 0)
-  const totalPrad = props.reduce((s, p) => s + p.pradArea, 0)
+  useEffect(() => {
+    const token = localStorage.getItem("access_token")
+    if (!token || token === "demo-token") { setLoading(false); return }
+    api.get("/imoveis")
+      .then(r => setImoveis(r.data || []))
+      .catch(() => {})
+      .finally(() => setLoading(false))
+  }, [])
 
+  function handleConfirmLink(imovelCriado) {
+    setShowLink(false)
+    if (imovelCriado) {
+      setImoveis(prev => [imovelCriado, ...prev.filter(p => p.id !== imovelCriado.id)])
+    } else {
+      // fallback: re-fetch
+      const token = localStorage.getItem("access_token")
+      if (!token || token === "demo-token") return
+      api.get("/imoveis").then(r => setImoveis(r.data || [])).catch(() => {})
+    }
+  }
+
+  const regular = imoveis.filter(p => p.status_regularizacao === "regular").length
+  const totalAlerts = imoveis.reduce((s, p) => s + (p.total_alertas || 0), 0)
+  const totalArea = imoveis.reduce((s, p) => s + Number(p.area_total_ha || 0), 0)
+  const totalPrad = imoveis.reduce((s, p) => s + Number(p.total_prad_ha || 0), 0)
+
+  const statusMap = (p) => p.status_regularizacao === "regular" ? "ok" : p.status_regularizacao === "irregular" ? "danger" : "warn"
   const filters = [
     { k: "all", l: t("dash.filter_all") }, { k: "ok", l: t("dash.filter_ok") },
     { k: "warn", l: t("dash.filter_warn") }, { k: "danger", l: t("dash.filter_danger") },
   ]
-  const shown = props.filter(p => filter === "all" || p.status === filter)
+  const shown = imoveis.filter(p => filter === "all" || statusMap(p) === filter)
 
   return (
     <div style={{ minHeight: "100vh", background: "var(--bg)" }}>
-      <Navbar mode="logged" lang={lang} setLang={setLang} t={t} onGoHome={onGoHome} onLogout={onLogout}/>
+      <Navbar mode="logged" lang={lang} setLang={setLang} t={t} onGoHome={onGoHome} onLogout={onLogout} onTransparencia={onTransparencia}/>
 
       <div style={{ maxWidth: "var(--maxw)", margin: "0 auto", padding: "clamp(24px,4vw,40px) clamp(16px,4vw,32px) 64px" }}>
-        {/* Header */}
         <div className="anim-fade-up" style={{ display: "flex", flexWrap: "wrap", gap: 16, alignItems: "flex-end", justifyContent: "space-between", marginBottom: 22 }}>
           <div>
-            <h1 style={{ fontSize: "clamp(26px,3vw,36px)" }}>{t("dash.greeting")}, {t("roles.owner.who")} 👋</h1>
+            <h1 style={{ fontSize: "clamp(26px,3vw,36px)" }}>{t("dash.greeting")} 👋</h1>
             <p style={{ color: "var(--ink-soft)", fontSize: 16, marginTop: 8 }}>{t("roles.owner.greetingSub")}</p>
           </div>
           <Btn variant="outlineTeal" size="md" icon="plus" onClick={() => setShowLink(true)}>{t("dash.add_prop")}</Btn>
         </div>
 
-        {/* Context banner */}
-        <div className="anim-fade-up" style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 16px", borderRadius: "var(--radius)", background: "rgba(142,196,36,.14)", marginBottom: 22 }}>
-          <span style={{ width: 38, height: 38, borderRadius: 10, background: "#fff", display: "grid", placeItems: "center", flexShrink: 0 }}>
-            <Icon name="sprout" size={20} stroke="var(--lime-dark)"/>
-          </span>
-          <div>
-            <div style={{ fontSize: 14.5, fontWeight: 700, color: "var(--ink)" }}>{t("roles.owner.name")}</div>
-            <div style={{ fontSize: 13, color: "var(--ink-soft)" }}>{t("roles.owner.desc")}</div>
-          </div>
-        </div>
-
-        {/* KPIs */}
         <div className="anim-fade-up" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 16, marginBottom: 36 }}>
-          <KpiCard icon="shield" value={regular} sub={`/ ${props.length}`} label={t("dash.kpi_regular")} tone="lime"/>
+          <KpiCard icon="shield" value={regular} sub={`/ ${imoveis.length}`} label={t("dash.kpi_regular")} tone="lime"/>
           <KpiCard icon="bell" value={totalAlerts} label={t("dash.kpi_alerts")} tone="danger"/>
-          <KpiCard icon="map" value={totalArea.toLocaleString("pt-BR")} sub={t("common.hectares")} label={t("dash.kpi_area")} tone="teal"/>
-          <KpiCard icon="sprout" value={totalPrad} sub={t("common.hectares")} label={t("dash.kpi_prad")} tone="terra"/>
+          <KpiCard icon="map" value={totalArea.toLocaleString("pt-BR", { maximumFractionDigits: 0 })} sub={t("common.hectares")} label={t("dash.kpi_area")} tone="teal"/>
+          <KpiCard icon="sprout" value={totalPrad.toLocaleString("pt-BR", { maximumFractionDigits: 0 })} sub={t("common.hectares")} label={t("dash.kpi_prad")} tone="terra"/>
         </div>
 
-        {/* Filter + title */}
         <div style={{ display: "flex", flexWrap: "wrap", gap: 14, alignItems: "center", justifyContent: "space-between", marginBottom: 20 }}>
           <h2 style={{ fontSize: 22 }}>{t("roles.owner.dashTitle")}</h2>
           <div style={{ display: "flex", gap: 6, background: "var(--surface)", padding: 5, borderRadius: 999, border: "1px solid var(--line)" }}>
@@ -194,20 +242,26 @@ export default function Dashboard({ t, lang, setLang, onOpen, properties, setPro
           </div>
         </div>
 
-        {/* Cards */}
-        {shown.length ? (
+        {loading ? (
+          <div style={{ textAlign: "center", padding: "64px 0", color: "var(--ink-faint)" }}>
+            <Icon name="clock" size={34} stroke="var(--ink-faint)" className="spin" style={{ margin: "0 auto 14px" }}/>
+            <div>Carregando propriedades…</div>
+          </div>
+        ) : shown.length ? (
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(310px,1fr))", gap: 22 }}>
             {shown.map((p, i) => <PropertyCard key={p.id} p={p} t={t} onOpen={onOpen} delay={`${i * 0.06}s`}/>)}
           </div>
         ) : (
           <Card pad={48} style={{ textAlign: "center", color: "var(--ink-faint)" }}>
-            <Icon name="search" size={34} stroke="var(--ink-faint)" style={{ margin: "0 auto 12px" }}/>
-            {t("dash.no_results")}
+            <Icon name="mapPin" size={40} stroke="var(--ink-faint)" style={{ margin: "0 auto 16px" }}/>
+            <div style={{ fontSize: 18, fontWeight: 600, marginBottom: 8 }}>Nenhuma propriedade vinculada</div>
+            <p style={{ fontSize: 14.5, marginBottom: 24 }}>Vincule seu código CAR para começar o monitoramento.</p>
+            <Btn variant="primary" size="md" icon="plus" onClick={() => setShowLink(true)}>{t("dash.add_prop")}</Btn>
           </Card>
         )}
       </div>
 
-      {showLink && <LinkPropertyModal t={t} onClose={() => setShowLink(false)} onConfirm={() => setShowLink(false)}/>}
+      {showLink && <LinkPropertyModal t={t} onClose={() => setShowLink(false)} onConfirm={handleConfirmLink}/>}
     </div>
   )
 }

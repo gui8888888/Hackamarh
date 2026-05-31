@@ -5,49 +5,15 @@ import Icon from '../icons'
 function PlotPreview() {
   return (
     <div style={{ position: "relative", width: "100%", aspectRatio: "5/4.4", borderRadius: 22, overflow: "hidden", boxShadow: "var(--shadow-lg)", border: "6px solid #fff" }}>
-      <svg viewBox="0 0 500 440" width="100%" height="100%" style={{ display: "block" }}>
-        <defs>
-          <linearGradient id="terr" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#3f5e3a"/><stop offset="45%" stopColor="#5b7a3f"/><stop offset="100%" stopColor="#7e8a4a"/>
-          </linearGradient>
-          <radialGradient id="vig" cx="50%" cy="40%" r="75%">
-            <stop offset="60%" stopColor="rgba(0,0,0,0)"/><stop offset="100%" stopColor="rgba(0,0,0,.35)"/>
-          </radialGradient>
-          <filter id="soft"><feGaussianBlur stdDeviation="3"/></filter>
-        </defs>
-        <rect width="500" height="440" fill="url(#terr)"/>
-        <g opacity="0.5" filter="url(#soft)">
-          <ellipse cx="120" cy="90" rx="90" ry="60" fill="#33502f"/>
-          <ellipse cx="400" cy="150" rx="110" ry="70" fill="#6f8246"/>
-          <ellipse cx="180" cy="330" rx="120" ry="80" fill="#46663a"/>
-          <ellipse cx="420" cy="360" rx="90" ry="70" fill="#8a9150"/>
-        </g>
-        <path d="M40,70 C150,140 200,210 250,250 C320,300 360,360 470,400" stroke="#43a1b1" strokeWidth="20" fill="none" opacity="0.55" strokeLinecap="round"/>
-        <path d="M40,70 C150,140 200,210 250,250 C320,300 360,360 470,400" stroke="#5fc3d4" strokeWidth="7" fill="none" opacity="0.7" strokeLinecap="round"/>
-        <polygon points="60,60 440,40 470,250 380,410 90,390 40,200" fill="none" stroke="#a3de36" strokeWidth="3.5"/>
-        <polygon points="70,70 230,60 250,180 90,200" fill="#3c8a4a" fillOpacity="0.35" stroke="#2f6b3a" strokeWidth="2" strokeDasharray="7 5"/>
-        <polygon points="270,90 360,80 375,160 285,175" fill="#5aa83a" fillOpacity="0.6" stroke="#5aa83a" strokeWidth="2.5"/>
-        <polygon points="300,250 400,235 420,320 320,340" fill="#d99a2b" fillOpacity="0.6" stroke="#d99a2b" strokeWidth="2.5"/>
-        <polygon points="120,250 210,255 220,350 130,355" fill="#c4452f" fillOpacity="0.6" stroke="#c4452f" strokeWidth="2.5"/>
-        <rect width="500" height="440" fill="url(#vig)"/>
-        <g transform="translate(430,95)">
-          <circle r="16" fill="#c4452f" opacity="0.35"><animate attributeName="r" values="10;22;10" dur="1.8s" repeatCount="indefinite"/><animate attributeName="opacity" values=".5;0;.5" dur="1.8s" repeatCount="indefinite"/></circle>
-          <circle r="7" fill="#c4452f"/>
-          <text x="0" y="4" fontSize="11" textAnchor="middle">🔥</text>
-        </g>
-      </svg>
-      <div style={{ position: "absolute", left: 16, bottom: 16, background: "rgba(255,255,255,.97)", backdropFilter: "blur(8px)", borderRadius: 14, padding: "12px 15px", boxShadow: "var(--shadow)", width: 188 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-          <span style={{ fontSize: 11.5, fontWeight: 600, color: "var(--ink-faint)", textTransform: "uppercase", letterSpacing: ".05em" }}>NDVI</span>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, fontWeight: 700, color: "var(--warn)" }}>
-            <Icon name="trendDown" size={14} stroke="var(--warn)"/>-0.13
-          </span>
-        </div>
-        <svg viewBox="0 0 160 38" width="100%" height="34">
-          <polyline points="0,12 24,8 48,6 72,10 96,8 120,18 144,26 160,30" fill="none" stroke="var(--teal)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>
-          <circle cx="160" cy="30" r="4" fill="#fff" stroke="var(--danger)" strokeWidth="2.5"/>
-        </svg>
-      </div>
+      
+      {/* Mapa tela inicial */}
+      <img 
+        src="/mapa_home.png" 
+        alt="Preview do lote" 
+        style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} 
+      />
+
+      {/* Tag de status "Em recuperação" */}
       <div style={{ position: "absolute", right: 16, top: 16, background: "rgba(255,255,255,.97)", backdropFilter: "blur(8px)", borderRadius: 999, padding: "7px 13px 7px 10px", boxShadow: "var(--shadow)", display: "flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 600, color: "#9a6a12" }}>
         <span style={{ width: 10, height: 10, borderRadius: "50%", background: "var(--warn)", boxShadow: "0 0 0 3px var(--warn-bg)" }}/> Em recuperação
       </div>
@@ -55,7 +21,7 @@ function PlotPreview() {
   )
 }
 
-export default function HomePage({ lang, setLang, t, onLogin, onGoHome, onLogout }) {
+export default function HomePage({ lang, setLang, t, onLogin, onGoHome, onLogout, onTransparencia }) {
   function scrollToComo() {
     const el = document.getElementById("como")
     if (!el) return
@@ -95,6 +61,7 @@ export default function HomePage({ lang, setLang, t, onLogin, onGoHome, onLogout
             <div style={{ display: "flex", flexWrap: "wrap", gap: 14, marginTop: 34 }}>
               <Btn variant="primary" size="xl" icon="arrowRight" onClick={onLogin} style={{ flexDirection: "row-reverse" }}>{t("home.cta")}</Btn>
               <Btn variant="outlineTeal" size="xl" onClick={scrollToComo}>{t("home.cta_secondary")}</Btn>
+              <Btn variant="outlineTeal" size="xl" icon="globe" onClick={onTransparencia}>Portal da Transparência</Btn>
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 9, marginTop: 30, color: "var(--ink-faint)", fontSize: 13.5, fontWeight: 500 }}>
               <Icon name="satellite" size={17} stroke="var(--terra)"/> {t("home.trust")}

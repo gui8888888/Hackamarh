@@ -14,3 +14,4 @@ uploads/
 *.log
 celerybeat-schedule
 CLAUDE.md
+.claude/
